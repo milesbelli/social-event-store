@@ -18,6 +18,7 @@ class UserPreferences:
         self.reverse_order = int(db_prefs.get('reverse_order') or 0)
         self.show_twitter = int(db_prefs.get("show_twitter") or 1)
         self.show_fitbit_sleep = int(db_prefs.get("show_fitbit-sleep") or 1)
+        self.show_ghealth_sleep = int(db_prefs.get("show_ghealth-sleep") or 1)
         self.show_foursquare = int(db_prefs.get("show_foursquare") or 1)
         self.show_sms = int(db_prefs.get("show_sms") or 1)
         self.show_psn = int(db_prefs.get("show_psn") or 1)
@@ -35,6 +36,8 @@ class UserPreferences:
     def save_filters(self, **kwargs):
         self.show_twitter = kwargs.get("show_twitter") or self.show_twitter
         self.show_fitbit_sleep = kwargs.get("show_fitbit-sleep") or self.show_fitbit_sleep
+        if kwargs.get("show_ghealth-sleep") is not None:
+            self.show_ghealth_sleep = kwargs.get("show_ghealth-sleep")
         self.show_foursquare = kwargs.get("show_foursquare") or self.show_foursquare
         self.show_sms = kwargs.get("show_sms") or self.show_sms
         self.show_psn = kwargs.get("show_psn") or self.show_psn
@@ -47,6 +50,8 @@ class UserPreferences:
             list_of_filters.append("twitter")
         if self.show_fitbit_sleep == 1:
             list_of_filters.append("fitbit-sleep")
+        if self.show_ghealth_sleep == 1:
+            list_of_filters.append("ghealth-sleep")
         if self.show_foursquare == 1:
             list_of_filters.append("foursquare")
         if self.show_sms == 1:
@@ -128,8 +133,11 @@ def get_one_month_of_events(year, month, **kwargs):
         day_of_month = day_of_month + datetime.timedelta(1, 0)
 
     # Now that the object is built, query DB for all events for the time range
-    events = events_in_local_time(get_events_for_date_range(first_day, last_day, user_prefs),
-                                  user_prefs, True)
+    events = events_in_local_time(
+        get_events_for_date_range(first_day, last_day, user_prefs,
+                                  ghealth_sleep_versions=("sleep_session_v2",)),
+        user_prefs, True
+    )
 
     # Populate a dict with dates as keys, and a list of the events as values
     events_by_date = dict()
@@ -155,16 +163,27 @@ def get_one_month_of_events(year, month, **kwargs):
     return list_of_days
 
 
+def apply_utc_offset(source_dt, offset_str):
+    """Convert a naive UTC datetime to an offset-aware local datetime using a ±HH:MM offset string."""
+    sign = 1 if offset_str.startswith("+") else -1
+    hours, minutes = offset_str[1:].split(":")
+    tz = datetime.timezone(datetime.timedelta(hours=sign * int(hours), minutes=sign * int(minutes)))
+    return source_dt.replace(tzinfo=datetime.timezone.utc).astimezone(tz)
+
+
 def get_events_for_date_range(start_date, end_date, user_prefs=None, **kwargs):
 
     # Query the db for events of given type(s) and date range
 
     sources = kwargs.get("sources") or user_prefs.get_filters()
+    # Default hardcoded to v2 only; pass ghealth_sleep_versions to toggle v1/v2 internally.
+    ghealth_sleep_versions = kwargs.get("ghealth_sleep_versions", ("sleep_session_v2",))
 
     if user_prefs:
         start_date, end_date = localize_date_range(start_date, end_date, timezone=user_prefs.timezone)
 
-    output = eventdb.get_datetime_range(start_date, end_date, sources, user_prefs)
+    output = eventdb.get_datetime_range(start_date, end_date, sources, user_prefs,
+                                        ghealth_sleep_versions=ghealth_sleep_versions)
 
     return output
 
@@ -291,6 +310,14 @@ def unpack_and_store_files(zipfile_path, parent_directory=None, type=None):
                     output_file = open(f"{output_path}/{entry.split('/')[-1]}", "wb")
                     output_file.write(sleep_file_to_save)
                     output_file.close()
+
+                # Google Health sleep files
+                elif type == "ghealth-sleep" and filename.lower().endswith(".csv") and (
+                    "UserSleeps" in filename or "UserSleepStages" in filename
+                ):
+                    ghealth_file_to_save = zipfile_to_process.read(entry)
+                    with open(f"{output_path}/{filename}", "wb") as output_file:
+                        output_file.write(ghealth_file_to_save)
 
                 # Foursquare files
                 elif "checkins" in entry and ".js" in entry:
@@ -517,13 +544,63 @@ class eventObject:
                 raise ValueError("Required field missing. Required fields are sleep_time, rest_mins, start_time, end_time.")
 
             self.sleep_time = datetime.datetime(1, 1, 1) + datetime.timedelta(0, int(sleep_time)/1000)
-            readable_time = self.sleep_time.strftime("%H hours, %M minutes")
+            readable_time = self.sleep_time.strftime("%-H hours, %-M minutes")
             self.rest_time = datetime.datetime(1, 1, 1) + datetime.timedelta(0, int(rest_time) * 60)
-            readable_rest = self.rest_time.strftime("%H hours, %M minutes")
             self.body = (f"Total time in bed: {readable_time} \n" +
-                         f"Restful time: {readable_rest}\n" +
                          f"Local start time: {self.start_time.strftime('%B %d, at %I:%M %p')}\n" +
                          f"Local end time: {self.end_time.strftime('%B %d, at %I:%M %p')}")
+
+        elif self.type == "ghealth-sleep":
+            self.geo = None
+
+            sleep_time = kwargs.get("sleep_time")
+            rest_time = kwargs.get("rest_mins")
+            minutes_awake = kwargs.get("minutes_awake")
+            self.start_time = kwargs.get("start_time")
+            self.end_time = kwargs.get("end_time")
+
+            if None in [sleep_time, rest_time, self.start_time, self.end_time]:
+                raise ValueError(
+                    "Required field missing. Required fields are sleep_time, rest_mins, start_time, end_time."
+                )
+
+            self.sleep_id = kwargs.get("sleep_id")
+            self.sleep_type = kwargs.get("sleep_type")
+            self.minutes_awake = int(minutes_awake) if minutes_awake is not None else 0
+            self.start_utc_offset = kwargs.get("start_utc_offset")
+            self.end_utc_offset = kwargs.get("end_utc_offset")
+            self.algorithm_version = kwargs.get("algorithm_version")
+
+            # Store timedelta in milliseconds to match output_events_to_ical()
+            self.timedelta = int(sleep_time) * 60 * 1000
+
+            self.sleep_time = datetime.datetime(1, 1, 1) + datetime.timedelta(minutes=int(sleep_time))
+            readable_time = self.sleep_time.strftime("%-H hours, %-M minutes")
+            self.rest_time = datetime.datetime(1, 1, 1) + datetime.timedelta(minutes=int(rest_time))
+            readable_rest = self.rest_time.strftime("%-H hours, %-M minutes")
+            awake_time = datetime.datetime(1, 1, 1) + datetime.timedelta(minutes=self.minutes_awake)
+            readable_awake = awake_time.strftime("%-H hours, %-M minutes")
+
+            if self.start_utc_offset:
+                local_start = apply_utc_offset(self.start_time, self.start_utc_offset)
+            elif self.prefs is not None:
+                local_start = utc_to_local(self.start_time, timezone=self.prefs.timezone)
+            else:
+                local_start = self.start_time
+
+            if self.end_utc_offset:
+                local_end = apply_utc_offset(self.end_time, self.end_utc_offset)
+            elif self.prefs is not None:
+                local_end = utc_to_local(self.end_time, timezone=self.prefs.timezone)
+            else:
+                local_end = self.end_time
+
+            self.body = (
+                f"Total time in bed: {readable_time}\n"
+                f"Time awake: {readable_awake}\n"
+                f"Local start time: {local_start.strftime('%B %d, at %I:%M %p')}\n"
+                f"Local end time: {local_end.strftime('%B %d, at %I:%M %p')}"
+            )
 
         elif self.type == "foursquare":
             # Set up Swarm fields
@@ -568,6 +645,14 @@ class eventObject:
             return f"via {self.client}"
         elif self.type == "fitbit-sleep":
             return f"in {self.timezone}"
+        elif self.type == "ghealth-sleep":
+            if self.start_utc_offset and self.end_utc_offset and self.start_utc_offset != self.end_utc_offset:
+                offset_label = f"in UTC{self.start_utc_offset} → {self.end_utc_offset}"
+            elif self.start_utc_offset:
+                offset_label = f"in UTC{self.start_utc_offset}"
+            else:
+                offset_label = "in UTC"
+            return offset_label
         elif self.type == "foursquare":
             footer_list = list()
             for item in [self.city, self.state, self.country]:
@@ -585,6 +670,8 @@ class eventObject:
             url = f"https://www.twitter.com/i/status/{self.id}/"
         elif self.type == "fitbit-sleep":
             url = f"https://www.fitbit.com/sleep/{self.end_time.strftime('%Y-%m-%d')}/{self.id}/"
+        elif self.type == "ghealth-sleep":
+            url = None
         elif self.type == "foursquare":
             url = f"https://www.swarmapp.com/i/checkin/{self.checkin_id}/"
         elif self.type == "sms":
@@ -640,6 +727,8 @@ class eventObject:
             return f"Conversation with {conversation or self.contact_nm or self.contact}"
         elif self.type == "psn":
             return f"🏆 {self.trophy_name}"
+        elif self.type in ("ghealth-sleep", "fitbit-sleep"):
+            return f"Restful Time: {self.rest_time.strftime('%-H hours, %-M minutes')}"
         else:
             return None
 
@@ -652,7 +741,7 @@ class eventObject:
             return None
 
     def get_timedelta(self):
-        if self.type == "fitbit-sleep":
+        if self.type in ("fitbit-sleep", "ghealth-sleep"):
             return self.timedelta
         else:
             return 0
@@ -667,7 +756,10 @@ class eventObject:
         if self.type == "twitter":
             return self.body.replace('\n', ' ').replace('\r', ' ')
         elif self.type == "fitbit-sleep":
-            readable_rest = self.rest_time.strftime("%H hours, %M minutes")
+            readable_rest = self.rest_time.strftime("%-H hours, %-M minutes")
+            return f"Restful time: {readable_rest}"
+        elif self.type == "ghealth-sleep":
+            readable_rest = self.rest_time.strftime("%-H hours, %-M minutes")
             return f"Restful time: {readable_rest}"
         elif self.type == "foursquare":
             return f"{self.get_title()} {self.get_subtitle() or str()}"
