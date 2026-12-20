@@ -551,7 +551,8 @@ def create_select_cols(all_cols, specific_cols):
     return select_string
 
 
-def get_datetime_range(start_datetime, end_datetime, list_of_data_types, user_prefs):
+def get_datetime_range(start_datetime, end_datetime, list_of_data_types, user_prefs,
+                       ghealth_sleep_versions=("sleep_session_v2",)):
 
     subquery_list = list()
 
@@ -589,7 +590,12 @@ def get_datetime_range(start_datetime, end_datetime, list_of_data_types, user_pr
         "contact_name",
         "game_title",
         "trophy_name",
-        "trophy_type"
+        "trophy_type",
+        "start_utc_offset",
+        "end_utc_offset",
+        "sleep_type",
+        "minutes_awake",
+        "algorithm_version"
     ]
 
     twitter_columns = {
@@ -642,6 +648,37 @@ def get_datetime_range(start_datetime, end_datetime, list_of_data_types, user_pr
                         f"AND events.userid = '{user_id}' "
                         f"AND sleepstage NOT LIKE '%wake' AND sleepstage NOT LIKE 'restless' "
                         f"GROUP BY s.sleepid, eventdate, eventtime, f.logid, f.duration, f.timezone, f.sleepid ")
+
+    ghealth_columns = {
+        "date": "DATE(g.sleep_start)",
+        "time": "TIME(g.sleep_start)",
+        "source_id": "g.sleep_id",
+        "object_type": "'ghealth-sleep'",
+        "start_time": "g.sleep_start",
+        "end_time": "g.sleep_end",
+        "sleep_id": "g.sleep_id",
+        "sleep_time": "g.minutes_in_sleep_period",
+        "rest_mins": "g.minutes_asleep",
+        "minutes_awake": "g.minutes_awake",
+        "start_utc_offset": "g.start_utc_offset",
+        "end_utc_offset": "g.end_utc_offset",
+        "sleep_type": "g.sleep_type",
+        "algorithm_version": "g.algorithm_version"
+    }
+
+    ghealth_select = create_select_cols(all_columns, ghealth_columns)
+
+    ghealth_version_filter = ""
+    if ghealth_sleep_versions:
+        formatted_versions = ", ".join(f"'{v}'" for v in ghealth_sleep_versions)
+        ghealth_version_filter = f"AND g.algorithm_version IN ({formatted_versions}) "
+
+    ghealth_sql_query = (f"SELECT {ghealth_select} "
+                         "FROM ghealth_sleep g "
+                         f"WHERE g.sleep_start >= '{start_datetime}' "
+                         f"AND g.sleep_start <= '{end_datetime}' "
+                         f"AND g.userid = {user_id} "
+                         f"{ghealth_version_filter}")
 
     foursquare_columns = {
         "date": "e.eventdate",
@@ -736,6 +773,9 @@ def get_datetime_range(start_datetime, end_datetime, list_of_data_types, user_pr
 
     if 'fitbit-sleep' in list_of_data_types:
         subquery_list.append(fitbit_sql_query)
+
+    if 'ghealth-sleep' in list_of_data_types:
+        subquery_list.append(ghealth_sql_query)
 
     if "foursquare" in list_of_data_types:
         subquery_list.append(foursquare_sql_query)
@@ -1009,7 +1049,13 @@ def get_years_with_data():
     cnx = create_connection("social")
     cursor = cnx.cursor()
 
-    sql_query = "SELECT left(eventdate,4) FROM events GROUP BY left(eventdate,4) ORDER BY left(eventdate,4);"
+    # TODO: Also union years from psn_earned_trophies (earned_date_time) as a future task.
+    sql_query = (
+        "SELECT LEFT(eventdate, 4) AS yr FROM events "
+        "UNION "
+        "SELECT CAST(YEAR(sleep_start) AS CHAR) AS yr FROM ghealth_sleep "
+        "ORDER BY yr;"
+    )
     cursor.execute(sql_query)
 
     years = list()
@@ -1061,12 +1107,14 @@ def set_user_source_preferences(user_id, **kwargs):
                  f"('{user_id}', 'show_twitter', '{kwargs.get('show_twitter')}'),"
                  f" ('{user_id}', 'show_foursquare', '{kwargs.get('show_foursquare')}'), "
                  f"('{user_id}', 'show_fitbit-sleep', '{kwargs.get('show_fitbit-sleep')}'), "
+                 f"('{user_id}', 'show_ghealth-sleep', '{kwargs.get('show_ghealth-sleep')}'), "
                  f"('{user_id}', 'show_sms', '{kwargs.get('show_sms')}'), "
                  f"('{user_id}', 'show_psn', '{kwargs.get('show_psn')}')"
                  " ON DUPLICATE KEY UPDATE preference_value=CASE"
                  f" WHEN preference_key = 'show_twitter' THEN '{kwargs.get('show_twitter')}'"
                  f" WHEN preference_key = 'show_foursquare' THEN '{kwargs.get('show_foursquare')}'"
                  f" WHEN preference_key = 'show_fitbit-sleep' THEN '{kwargs.get('show_fitbit-sleep')}'"
+                 f" WHEN preference_key = 'show_ghealth-sleep' THEN '{kwargs.get('show_ghealth-sleep')}'"
                  f" WHEN preference_key = 'show_sms' THEN '{kwargs.get('show_sms')}'"
                  f" WHEN preference_key = 'show_psn' THEN '{kwargs.get('show_psn')}'"
                  f" ELSE NULL END;")
@@ -1236,6 +1284,7 @@ def edit_timestamp_for_event(event_id, event_type, time, date, user_prefs, conne
         close_connection(cnx)
 
 
+# TODO: Finish implementing this in UI
 def delete_item_from_db(item_id, item_type):
     type_dict = {"sms": {"sms_messages": "smsid"},
                  "twitter": {"tweetdetails": "tweetid",
@@ -1246,7 +1295,12 @@ def delete_item_from_db(item_id, item_type):
                  "foursquare": {"foursquare_checkins": "eventid"},
                  "fitbit-sleep": {"fitbit_sleep": "sleepid",
                                   "fitbit_sleep_data": "sleepid",
-                                  "fitbit_sleep_stages": "sleepid"}}
+                                  "fitbit_sleep_stages": "sleepid"},
+                 "ghealth-sleep": {"ghealth_sleep_stages": "sleep_id",
+                                   "ghealth_sleep": "sleep_id"}}
+
+    # TODO: There might be a better way to handle types not in events table
+    non_events_types = {"ghealth-sleep"}
 
     list_of_sqls = list()
 
@@ -1256,9 +1310,11 @@ def delete_item_from_db(item_id, item_type):
             f"DELETE FROM {table} WHERE {tables[table]} = '{item_id}';"
         )
 
-    list_of_sqls.append(
-        f"DELETE FROM events WHERE detailid = '{item_id}' and eventtype = '{item_type}';"
-    )
+    # TODO: Again, evaluate if this is the best way to handle
+    if item_type not in non_events_types:
+        list_of_sqls.append(
+            f"DELETE FROM events WHERE detailid = '{item_id}' and eventtype = '{item_type}';"
+        )
 
     cnx = create_connection("social")
     cursor = cnx.cursor()

@@ -24,6 +24,14 @@
             <label for="show-fitbit-sleep">Fitbit Sleep</label>
             </div>
         <div>
+        <input type="checkbox" id="show-ghealth-sleep" name="show_ghealth-sleep" form="set-filters"
+               {% if "ghealth-sleep" in prefs.get_filters() %}
+                checked="checked"
+                {% endif %}
+                value="true">
+            <label for="show-ghealth-sleep">Google Health Sleep</label>
+            </div>
+        <div>
         <input type="checkbox" id="show-foursquare" name="show_foursquare" form="set-filters"
                {% if "foursquare" in prefs.get_filters() %}
                checked="checked"

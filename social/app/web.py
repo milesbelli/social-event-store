@@ -2,7 +2,7 @@ from re import M
 from flask import Flask, render_template, request, redirect, send_file, jsonify, url_for
 import datetime
 import pytz
-import fitbit, common, twitter, foursquare, sms, psn
+import fitbit, common, twitter, foursquare, sms, psn, google_health
 from multiprocessing import Process
 import os
 
@@ -37,6 +37,7 @@ def search():
     if request.method == "GET":
 
         maps_key = os.getenv("MAPS_KEY")
+        azure_maps_key = os.getenv("AZURE_MAPS_KEY")
 
         user_prefs = common.UserPreferences(1)
 
@@ -53,7 +54,7 @@ def search():
                 tweets = twitter.reverse_events(tweets)
 
             return render_template("search.html", events=tweets, default=search_term, count=len(tweets),
-                                   prefs=user_prefs, maps=maps_key)
+                                   prefs=user_prefs, maps=maps_key, azure_maps=azure_maps_key)
 
         else:
             return render_template("search.html", prefs=user_prefs,
@@ -84,6 +85,7 @@ def calendar(date):
 def viewer(year, month):
 
     maps_key = os.getenv("MAPS_KEY")
+    azure_maps_key = os.getenv("AZURE_MAPS_KEY")
 
     user_prefs = common.UserPreferences(1)
 
@@ -114,7 +116,7 @@ def viewer(year, month):
 
     return render_template("viewer.html", month=month_of_events, calendar=output_calendar,
                            header=cal_header, nav=navigation, pickers=pickers, date_values=date_values,
-                           prefs=user_prefs, maps=maps_key)
+                           prefs=user_prefs, maps=maps_key, azure_maps=azure_maps_key)
 
 
 @app.route("/viewer")
@@ -134,7 +136,7 @@ def event_filter_viewer():
 
     filter_prefs = dict()
 
-    event_types = ["twitter", "fitbit-sleep", "foursquare", "sms", "psn"]
+    event_types = ["twitter", "fitbit-sleep", "ghealth-sleep", "foursquare", "sms", "psn"]
 
     for event_type in event_types:
         filter_prefs[f"show_{event_type}"] = 1 if request.form.get(f"show_{event_type}") else 0
@@ -161,6 +163,9 @@ def upload_data():
             file_proc_bkg.start()
         elif request.form["source"] == "fitbit-sleep":
             file_proc_bkg = Process(target=fitbit.process_from_file, args=(file_path,), daemon=True)
+            file_proc_bkg.start()
+        elif request.form["source"] == "ghealth-sleep":
+            file_proc_bkg = Process(target=google_health.process_from_file, args=(file_path,), daemon=True)
             file_proc_bkg.start()
         elif request.form["source"] == "foursquare":
             file_proc_bkg = Process(target=foursquare.process_from_file, args=(file_path,), daemon=True)
@@ -210,7 +215,8 @@ def export_ical():
         end_date = request.form.get("end-date")
 
         if start_date and end_date:
-            events = common.get_events_for_date_range(start_date, end_date, user_prefs, sources=[source])
+            events = common.get_events_for_date_range(start_date, end_date, user_prefs, sources=[source],
+                                                      ghealth_sleep_versions=("sleep_session_v2",))
             output_path = common.export_ical(events)
 
             return render_template("export.html", count=len(events), link=output_path, start=start_date, end=end_date)
