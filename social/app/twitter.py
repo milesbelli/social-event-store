@@ -193,7 +193,7 @@ def calendar_grid(date_in_month, **kwargs):
     # Items in every dict are "day", "count", "full_date", and "color"
     # It is actually arranged like a calendar (each row is a week) to aid rendering the template
     start_time = datetime.datetime.now()
-    while len(month_grid) < 6:
+    while cal_month.month == curr_month:
         week_list = list()
         while len(week_list) < 7:
             curr_day = dict()
