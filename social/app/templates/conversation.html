@@ -28,14 +28,19 @@
     {% for day in days_list %}
     <h2 id="{{ day['date'] }}" class="header">{{ day["date_human"] }}</h2>
     {% for message in day["messages"] %}
-    <div class="time">{{ message.time }}</div>
-    <div class="event {{ message.get_type() }}">
+    {% set message_id = message.get_hash() %}
+    <div class="time">
+        <a href="{{ url_for('viewer', year=message.date.year, month=message.date.month, _anchor=message_id) }}">
+            {{ message.time }}
+        </a>
+    </div>
+    <div class="event {{ message.get_type() }}" id="{{ message_id }}">
         <div class="text" {% if not message.get_body() %}hidden=true{% endif %}>
             {% for textline in message.get_body().split('\n') %}
             {{ textline }}<br>
             {% endfor %}
         </div>
-        <div class="client" id="{{ message.type }}_{{ message.id }}_footer">{{ message.get_footer() }}
+        <div class="client" id="{{ message_id }}_footer">{{ message.get_footer() }}
             {% if message.is_editable() %}
             &bull; <a href="{{ message.get_edit_url() }}">Edit</a>
             {% endif %}</div>
