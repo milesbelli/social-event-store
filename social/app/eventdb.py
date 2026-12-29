@@ -712,6 +712,7 @@ def get_datetime_range(start_datetime, end_datetime, list_of_data_types, user_pr
                             f"AND e.userid = '{user_id}' ")
 
     sms_columns = {
+        "source_id": "e.detailid",
         "date": "e.eventdate",
         "time": "e.eventtime",
         "body": "s.body",
@@ -739,7 +740,7 @@ def get_datetime_range(start_datetime, end_datetime, list_of_data_types, user_pr
     psn_columns = {
         "date": "DATE(e.earned_date_time)",
         "time": "TIME(e.earned_date_time)",
-        "source_id": "CONCAT(e.userid, e.trophy_id, e.game_id)",
+        "source_id": "CONCAT_WS(':', e.userid, e.trophy_id, e.game_id, e.trophy_set_version)",
         "body": "g.trophy_detail",
         "client": "s.platform",
         "object_type": "\"psn\"",
@@ -954,7 +955,7 @@ def get_search_term(search_term, user_prefs, event_types):
     sms_searchable = ["s.body"]
     sms_where_clause = generate_search_where_clause(search_list, sms_searchable)
 
-    sms_query = ("SELECT e.eventdate date, e.eventtime time, NULL source_id, s.body body, NULL client, "
+    sms_query = ("SELECT e.eventdate date, e.eventtime time, e.detailid source_id, s.body body, NULL client, "
                  "NULL latitude, NULL longitude, e.eventtype object_type, NULL end_time, NULL sleep_id, "
                  "NULL rest_mins, NULL start_time, NULL reply_id, NULL venue_name, "
                  "NULL venue_id, NULL venue_event_id, NULL venue_event_name, "
@@ -977,7 +978,7 @@ def get_search_term(search_term, user_prefs, event_types):
         SELECT
         date(e.earned_date_time) date,
         time(e.earned_date_time) time,
-        CONCAT(e.userid, e.trophy_id, e.game_id) source_id,
+        CONCAT_WS(':', e.userid, e.trophy_id, e.game_id, e.trophy_set_version) source_id,
         g.trophy_detail body,
         s.platform client,
         NULL latitude,
@@ -1333,7 +1334,7 @@ def get_conversation(conversation, start, length, user_prefs):
                  "e.eventtype object_type, "
                  "s.conversation conversation, s.contact_num contact_num, "
                  "s.folder folder, s.fingerprint fingerprint, "
-                 "c.contact_name contact_name, NULL source_id "
+                 "c.contact_name contact_name, e.detailid source_id "
                  "FROM events e "
                  "LEFT JOIN sms_messages s "
                  "ON e.detailid = s.smsid "

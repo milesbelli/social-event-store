@@ -94,6 +94,9 @@ def events_in_local_time(events, user_prefs, am_pm_time=False):
 
     for event in events:
         event_dtime = datetime.datetime.combine(event["date"], datetime.time()) + event["time"]
+        if event.get("object_type") == "sms":
+            # A local wall time can occur twice when daylight saving ends.
+            event["utc_dt"] = event_dtime
         event_dtime = utc_to_local(event_dtime, timezone=user_prefs.timezone)
 
         event["date"] = event_dtime.date()
@@ -141,6 +144,7 @@ def get_one_month_of_events(year, month, **kwargs):
 
     # Populate a dict with dates as keys, and a list of the events as values
     events_by_date = dict()
+    legacy_anchors = set()
     for event in events:
         # Add a date as key if not already in the dict
         if not events_by_date.get(event["date"].strftime("%Y-%m-%d")):
@@ -148,6 +152,12 @@ def get_one_month_of_events(year, month, **kwargs):
 
         # Pass in the entire event as kwargs, eventObject will know how to build it
         social_event = eventObject(**event, user_prefs=user_prefs)
+
+        # Keep old viewer bookmarks, even when several events shared one anchor.
+        legacy_hash = social_event.get_legacy_hash()
+        if legacy_hash not in legacy_anchors:
+            social_event.legacy_anchor = legacy_hash
+            legacy_anchors.add(legacy_hash)
 
         # take the built eventObject and append to the day
         events_by_date[event["date"].strftime("%Y-%m-%d")].append(social_event)
@@ -515,6 +525,7 @@ class eventObject:
         self.date = date
         self.time = time
         self.prefs = user_prefs
+        self.legacy_anchor = None
 
         if self.type == "twitter":
             # set up Twitter fields
@@ -620,6 +631,9 @@ class eventObject:
         elif self.type == "sms":
             self.body = kwargs.get("body") or str()
             self.geo = None
+            if self.id is None:
+                self.id = kwargs.get("fingerprint")
+            self.utc_dt = kwargs.get("utc_dt")
             self.conversation = kwargs.get("conversation")
             self.contact = kwargs.get("contact_num")
             self.folder = kwargs.get("folder")
@@ -676,12 +690,14 @@ class eventObject:
             url = f"https://www.swarmapp.com/i/checkin/{self.checkin_id}/"
         elif self.type == "sms":
             url = f"/conversation/{self.conversation or self.contact}"
-            if self.prefs is not None:
-                local_dt = self.date.strftime("%Y-%m-%d") + " " + self.time
-                utc_dt = datetime.datetime.strptime(local_dt,
-                                                    "%Y-%m-%d %I:%M:%S %p")
-                utc_dt = local_to_utc(utc_dt, timezone=self.prefs.timezone)
-                url += f"?start={utc_dt}"
+            utc_dt = self.utc_dt
+            if utc_dt is None and self.prefs is not None:
+                local_dt = datetime.datetime.strptime(f"{self.date} {self.time}",
+                                                      "%Y-%m-%d %I:%M:%S %p")
+                utc_dt = local_to_utc(local_dt, timezone=self.prefs.timezone)
+            if utc_dt is not None:
+                url += f"?start={utc_dt:%Y-%m-%d %H:%M:%S}"
+            url += f"#{self.get_hash()}"
         else:
             url = "#"
 
@@ -789,8 +805,13 @@ class eventObject:
             return "View Online"
 
     def get_hash(self):
+        # SQL UNION may return the same source ID as an integer or a string.
+        source_id = self.id if self.id is not None else self.get_legacy_hash()
+        seed = f"{self.type}:{source_id}"
+        return hashlib.sha1(seed.encode("utf-8")).hexdigest()
+
+    def get_legacy_hash(self):
         seed = "-".join([str(self.body), str(self.get_title()),
-                        str(self.get_subtitle()), str(self.get_footer()),
-                        str(self.date), str(self.time)])
-        seed = seed.encode("utf-8")
-        return hashlib.sha1(seed).hexdigest()
+                         str(self.get_subtitle()), str(self.get_footer()),
+                         str(self.date), str(self.time)])
+        return hashlib.sha1(seed.encode("utf-8")).hexdigest()

@@ -28,8 +28,12 @@
     {% for day in days_list %}
     <h2 id="{{ day['date'] }}" class="header">{{ day["date_human"] }}</h2>
     {% for message in day["messages"] %}
-    <div class="time">{{ message.time }}</div>
-    <div class="event {{ message.get_type() }}">
+    <div class="time">
+        <a href="/viewer/{{ message.date.year }}/{{ message.date.month }}#{{ message.get_hash() }}">
+            {{ message.time }}
+        </a>
+    </div>
+    <div class="event {{ message.get_type() }}" id="{{ message.get_hash() }}">
         <div class="text" {% if not message.get_body() %}hidden=true{% endif %}>
             {% for textline in message.get_body().split('\n') %}
             {{ textline }}<br>
