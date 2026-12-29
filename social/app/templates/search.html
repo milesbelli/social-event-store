@@ -21,8 +21,8 @@
 <h1>Search</h1>
 <p>Search for a term to get events.</p>
 <p><form action="/search" method="get">
-    <label for="keyword">Search:</label><br>
-    <input type="text" id="keyword" name="term" value="{{ default }}">
+    <label for="search-keyword">Search:</label><br>
+    <input type="text" id="search-keyword" name="term" value="{{ default }}">
     <input type="submit" value="Submit">
 </form>
 </p>
@@ -37,7 +37,7 @@
         {{ event.time }}
     </a>
 </div>
-<div class="event {{ event.get_type() }}">
+<div class="event {{ event.get_type() }}" id="{{ event.get_hash() }}">
     {% if event.get_reply_id() %}
     <button id="reply_btn_{{ event.id }}" onclick="fetch_reply('{{ event.get_reply_id() }}', '{{ event.id }}')">
         In reply to...
