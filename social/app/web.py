@@ -19,6 +19,11 @@ app = Flask(__name__)
 # Can specify --host=0.0.0.0 to make available across LAN
 
 
+@app.errorhandler(404)
+def page_not_found(error):
+    return render_template("404.html"), 404
+
+
 @app.route("/")
 def main():
     warning = "Database appears to be stopped. Start it before continuing." if not twitter.database_running() \
